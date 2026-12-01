@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recipe Finder</title>
+<style>
+  :root { --bg:#fffaf3; --card:#fff; --ink:#2b2118; --muted:#7a6a5a; --accent:#d9480f; --line:#eadfd2; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--accent); color:#fff; padding:16px; font-size:20px; font-weight:bold; }
+  .bar { display:flex; gap:8px; padding:12px; }
+  input { flex:1; padding:12px; border:1px solid var(--line); border-radius:10px; font-size:16px; }
+  button { padding:12px 16px; border:0; border-radius:10px; background:var(--accent); color:#fff; font-size:15px; }
+  button.ghost { background:#fff; color:var(--accent); border:1px solid var(--accent); }
+  .tabs { display:flex; gap:8px; padding:0 12px 8px; }
+  .tabs button { flex:1; }
+  .tabs button.off { background:#fff; color:var(--muted); border:1px solid var(--line); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .card img { width:100%; height:110px; object-fit:cover; display:block; }
+  .card .t { padding:8px 10px; font-size:14px; }
+  .msg { padding:24px; text-align:center; color:var(--muted); }
+  .detail { padding:12px; }
+  .detail img { width:100%; border-radius:12px; }
+  .detail h2 { margin:12px 0 4px; }
+  .meta { color:var(--muted); font-size:14px; }
+  ul { padding-left:20px; }
+  .steps { white-space:pre-wrap; line-height:1.5; }
+  .row { display:flex; gap:8px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>Recipe Finder</header>
+<div class="bar">
+  <input id="q" placeholder="Dish name or ingredient, e.g. chicken" />
+  <button id="go">Search</button>
+</div>
+<div class="tabs">
+  <button id="byName">By name</button>
+  <button id="byIng" class="off">By ingredient</button>
+  <button id="favs" class="off">Favorites</button>
+</div>
+<div id="out"></div>
+
+<script>
+const API = "https://www.themealdb.com/api/json/v1/1/";
+const out = document.getElementById("out");
+const q = document.getElementById("q");
+let mode = "name";
+
+function setMode(m) {
+  mode = m;
+  byName.className = m === "name" ? "" : "off";
+  byIng.className = m === "ing" ? "" : "off";
+  favs.className = m === "fav" ? "" : "off";
+  if (m === "fav") showFavs(); else out.innerHTML = '<div class="msg">Type something and tap Search.</div>';
+}
+byName.onclick = () => setMode("name");
+byIng.onclick = () => setMode("ing");
+favs.onclick = () => setMode("fav");
+go.onclick = search;
+q.addEventListener("keydown", e => { if (e.key === "Enter") search(); });
+
+function getFavs() {
+  try { return JSON.parse(localStorage.getItem("favs") || "[]"); } catch (e) { return []; }
+}
+function saveFavs(a) {
+  try { localStorage.setItem("favs", JSON.stringify(a)); } catch (e) {}
+}
+
+async function search() {
+  const term = q.value.trim();
+  if (mode === "fav") return showFavs();
+  if (!term) return;
+  out.innerHTML = '<div class="msg">Searching...</div>';
+  try {
+    const url = mode === "name"
+      ? API + "search.php?s=" + encodeURIComponent(term)
+      : API + "filter.php?i=" + encodeURIComponent(term.replace(/\s+/g, "_"));
+    const r = await fetch(url);
+    const d = await r.json();
+    renderList(d.meals || []);
+  } catch (e) {
+    out.innerHTML = '<div class="msg">Could not load recipes. Check your internet connection.</div>';
+  }
+}
+
+function renderList(meals) {
+  if (!meals.length) { out.innerHTML = '<div class="msg">No recipes found.</div>'; return; }
+  out.innerHTML = '<div class="grid">' + meals.map(m =>
+    '<div class="card" onclick="openMeal(\'' + m.idMeal + '\')">' +
+    '<img src="' + m.strMealThumb + '/preview" alt="">' +
+    '<div class="t">' + m.strMeal + '</div></div>').join("") + '</div>';
+}
+
+function showFavs() {
+  const f = getFavs();
+  if (!f.length) { out.innerHTML = '<div class="msg">No favorites yet. Open a recipe and tap Save.</div>'; return; }
+  renderList(f);
+}
+
+async function openMeal(id) {
+  out.innerHTML = '<div class="msg">Loading...</div>';
+  try {
+    const r = await fetch(API + "lookup.php?i=" + id);
+    const m = (await r.json()).meals[0];
+    let ings = "";
+    for (let i = 1; i <= 20; i++) {
+      const n = m["strIngredient" + i], a = m["strMeasure" + i];
+      if (n && n.trim()) ings += "<li>" + (a || "").trim() + " " + n + "</li>";
+    }
+    const isFav = getFavs().some(x => x.idMeal === m.idMeal);
+    out.innerHTML =
+      '<div class="detail"><img src="' + m.strMealThumb + '" alt="">' +
+      '<h2>' + m.strMeal + '</h2>' +
+      '<div class="meta">' + (m.strCategory || "") + ' &middot; ' + (m.strArea || "") + '</div>' +
+      '<div class="row"><button id="fav" class="' + (isFav ? "ghost" : "") + '">' + (isFav ? "Saved" : "Save") + '</button>' +
+      '<button class="ghost" id="back">Back</button></div>' +
+      '<h3>Ingredients</h3><ul>' + ings + '</ul>' +
+      '<h3>Method</h3><div class="steps">' + (m.strInstructions || "") + '</div></div>';
+    document.getElementById("back").onclick = () => (mode === "fav" ? showFavs() : search());
+    document.getElementById("fav").onclick = () => {
+      let f = getFavs();
+      if (f.some(x => x.idMeal === m.idMeal)) f = f.filter(x => x.idMeal !== m.idMeal);
+      else f.push({ idMeal: m.idMeal, strMeal: m.strMeal, strMealThumb: m.strMealThumb });
+      saveFavs(f);
+      openMeal(id);
+    };
+    window.scrollTo(0, 0);
+  } catch (e) {
+    out.innerHTML = '<div class="msg">Could not load this recipe.</div>';
+  }
+}
+
+setMode("name");
+</script>
+</body>
+</html>
